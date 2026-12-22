@@ -70,7 +70,7 @@ function showSchedule(){
 $("exportData").onclick=()=>{let blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="classess-backup.json";a.click();URL.revokeObjectURL(url)};
 $("importFile").onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let d=JSON.parse(await f.text());if(!Array.isArray(d.teachers)||!Array.isArray(d.subjects)||!Array.isArray(d.allocations))throw Error();data={...blank(),...d};save();alert("Backup imported.")}catch{alert("That backup file is not valid.")}e.target.value=""};
 $("resetData").onclick=()=>{if(confirm("Permanently delete all classess data on this device?")){data=blank();save();$("scheduleStatus").textContent=""}};
-document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll(".panel").forEach(x=>x.classList.toggle("active",x.id===b.dataset.tab));if(b.dataset.tab==="timetable")showSchedule()});
+document.querySelectorAll("nav button[data-tab]").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button[data-tab]").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll(".panel").forEach(x=>x.classList.toggle("active",x.id===b.dataset.tab));if(b.dataset.tab==="timetable")showSchedule()});
 render();
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 
