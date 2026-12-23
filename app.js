@@ -68,6 +68,9 @@ function generate(){
    const i=day*11+p;
    if(grid[task.cls][i]||grid[task.cls][i+1])continue;
    if(teacherBusy[task.teacher][i]||teacherBusy[task.teacher][i+1])continue;
+   // Do not let two adjacent hour-blocks of the same subject create a run longer than 60 minutes.
+   if(p>=2&&grid[task.cls][i-1]?.subject===task.subject&&grid[task.cls][i-2]?.subject===task.subject)continue;
+   if(p<=4&&grid[task.cls][i+2]?.subject===task.subject&&grid[task.cls][i+3]?.subject===task.subject)continue;
    const sameDay=grid[task.cls].some((v,j)=>Math.floor(j/11)===day&&v?.subject===task.subject);
    if(task.core&&sameDay)continue;
    result.push({i,day,p,sameDay});
