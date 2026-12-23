@@ -48,8 +48,11 @@ function generate(){
  let placed=0,unplaced=[];
  for(const task of tasks){
   let candidates=slots.map((s,i)=>i).filter(i=>!grid[task.cls][i]&&!teacherBusy[task.teacher][i]);
-  // Prefer consecutive lessons for the same subject, but never allow a
-  // learner to remain on that subject for more than 60 continuous minutes.
+  // Core rule: aim for a daily two-period block (approximately one hour).
+  // Prefer adjoining periods very strongly; never exceed 60 continuous minutes.
+  // If clashes or the timetable structure prevent a block, use the best valid
+  // remaining slot. The daily two-period preference is therefore soft, while
+  // the 60-minute continuous limit remains a hard constraint.
   function withinHour(cls, slot, subject){
    const dayStart=Math.floor(slot/11)*11, candidatePeriod=slot%11;
    let run=0;
@@ -68,10 +71,12 @@ function generate(){
   const groupScore=i=>{
    const p=i%11, dayStart=Math.floor(i/11)*11;
    let score=0;
-   if(p>0 && TIMES[p-1][2]===TIMES[p][1] && grid[task.cls][dayStart+p-1]?.subject===task.subject)score+=4;
-   if(p<10 && TIMES[p][2]===TIMES[p+1][1] && grid[task.cls][dayStart+p+1]?.subject===task.subject)score+=4;
+   if(p>0 && TIMES[p-1][2]===TIMES[p][1] && grid[task.cls][dayStart+p-1]?.subject===task.subject)score+=12;
+   if(p<10 && TIMES[p][2]===TIMES[p+1][1] && grid[task.cls][dayStart+p+1]?.subject===task.subject)score+=12;
    const sameDay=grid[task.cls].filter((v,j)=>Math.floor(j/11)===Math.floor(i/11)&&v?.subject===task.subject).length;
-   return score-sameDay*0.15+(Math.random()*0.01);
+   // Prefer completing a two-period daily block; avoid spreading the same
+   // subject into isolated single periods when a consecutive slot is possible.
+   return score-sameDay*0.5+(Math.random()*0.01);
   };
   feasible.sort((a,b)=>groupScore(b)-groupScore(a));
   // A soft daily cap keeps the week balanced; grouping is preferred, not forced.
