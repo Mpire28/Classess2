@@ -40,53 +40,80 @@ $("addAllocation").onclick=()=>{
 function updateViewTargets(){let type=$("viewType").value;let list=type==="teacher"?data.teachers.map(t=>({id:t.id,name:t.name})):CLASSES.map(c=>({id:c,name:"Grade "+c}));let old=$("viewTarget").value;options($("viewTarget"),list,"Choose "+type);if(list.some(x=>x.id===old))$("viewTarget").value=old}
 $("viewType").onchange=updateViewTargets;$("viewTarget").onchange=showSchedule;
 function generate(){
- const slots=Array.from({length:55},(_,i)=>({day:Math.floor(i/11),period:i%11}));
- let grid={};CLASSES.forEach(c=>grid[c]=Array(55).fill(null));let teacherBusy={};data.teachers.forEach(t=>teacherBusy[t.id]=Array(55).fill(false));
- let tasks=[];data.allocations.forEach(a=>{for(let i=0;i<a.periods;i++)tasks.push({...a})});
- const teacherLoad={};tasks.forEach(t=>teacherLoad[t.teacher]=(teacherLoad[t.teacher]||0)+1);
- tasks.sort((a,b)=>(teacherLoad[b.teacher]||0)-(teacherLoad[a.teacher]||0));
- let placed=0,unplaced=[];
- for(const task of tasks){
-  let candidates=slots.map((s,i)=>i).filter(i=>!grid[task.cls][i]&&!teacherBusy[task.teacher][i]);
-  // Core rule: aim for a daily two-period block (approximately one hour).
-  // Prefer adjoining periods very strongly; never exceed 60 continuous minutes.
-  // If clashes or the timetable structure prevent a block, use the best valid
-  // remaining slot. The daily two-period preference is therefore soft, while
-  // the 60-minute continuous limit remains a hard constraint.
-  function withinHour(cls, slot, subject){
-   const dayStart=Math.floor(slot/11)*11, candidatePeriod=slot%11;
-   let run=0;
-   for(let p=0;p<11;p++){
-    if(p>0 && TIMES[p-1][2]!==TIMES[p][1])run=0; // breaks interrupt a continuous lesson block
-    const currentSubject=p===candidatePeriod?subject:grid[cls][dayStart+p]?.subject;
-    if(currentSubject===subject){
-     const [sh,sm]=TIMES[p][1].split(":").map(Number),[eh,em]=TIMES[p][2].split(":").map(Number);
-     run+=(eh*60+em)-(sh*60+sm);
-     if(run>60)return false;
-    }else run=0;
-   }
-   return true;
+ const slots=Array.from({length:55},(_,i)=>i);
+ const grid={};CLASSES.forEach(c=>grid[c]=Array(55).fill(null));
+ const teacherBusy={};data.teachers.forEach(t=>teacherBusy[t.id]=Array(55).fill(false));
+ const unplaced=[];
+ const coreName=name=>/^(mathematics?|maths?|english|afrikaans)$/i.test(String(name||"").trim());
+ const pairStarts=[0,2,4,6]; // two consecutive 30-minute periods, never across a break
+ const pairTasks=[],singleTasks=[];
+ for(const a of data.allocations){
+  const subject=data.subjects.find(s=>s.id===a.subject);
+  let remaining=a.periods;
+  // Core subjects with ten weekly periods must be five one-hour sessions.
+  // Other even allocations are also grouped into consecutive pairs where possible.
+  if(coreName(subject?.name)&&a.periods===10){
+   for(let n=0;n<5;n++)pairTasks.push({...a,subjectName:subject?.name,core:true,unit:n});
+   remaining=0;
+  }else{
+   while(remaining>=2){pairTasks.push({...a,subjectName:subject?.name,core:coreName(subject?.name),unit:pairTasks.length});remaining-=2;}
+   for(let n=0;n<remaining;n++)singleTasks.push({...a,subjectName:subject?.name});
   }
-  const feasible=candidates.filter(i=>withinHour(task.cls,i,task.subject));
-  const groupScore=i=>{
-   const p=i%11, dayStart=Math.floor(i/11)*11;
-   let score=0;
-   if(p>0 && TIMES[p-1][2]===TIMES[p][1] && grid[task.cls][dayStart+p-1]?.subject===task.subject)score+=12;
-   if(p<10 && TIMES[p][2]===TIMES[p+1][1] && grid[task.cls][dayStart+p+1]?.subject===task.subject)score+=12;
-   const sameDay=grid[task.cls].filter((v,j)=>Math.floor(j/11)===Math.floor(i/11)&&v?.subject===task.subject).length;
-   // Prefer completing a two-period daily block; avoid spreading the same
-   // subject into isolated single periods when a consecutive slot is possible.
-   return score-sameDay*0.5+(Math.random()*0.01);
-  };
-  feasible.sort((a,b)=>groupScore(b)-groupScore(a));
-  // A soft daily cap keeps the week balanced; grouping is preferred, not forced.
-  let chosen=feasible.find(i=>grid[task.cls].filter((v,j)=>Math.floor(j/11)===Math.floor(i/11)&&v?.subject===task.subject).length<2);
-  if(chosen===undefined)chosen=feasible[0];
-  if(chosen===undefined){unplaced.push(task);continue}
-  grid[task.cls][chosen]=task;teacherBusy[task.teacher][chosen]=true;placed++;
+ }
+ const teacherLoad={};data.allocations.forEach(a=>teacherLoad[a.teacher]=(teacherLoad[a.teacher]||0)+a.periods);
+ pairTasks.sort((a,b)=>(b.core-a.core)||(teacherLoad[b.teacher]-teacherLoad[a.teacher])||(Math.random()-.5));
+ function pairCandidates(task){
+  const result=[];
+  for(let day=0;day<5;day++)for(const p of pairStarts){
+   const i=day*11+p;
+   if(grid[task.cls][i]||grid[task.cls][i+1])continue;
+   if(teacherBusy[task.teacher][i]||teacherBusy[task.teacher][i+1])continue;
+   const sameDay=grid[task.cls].some((v,j)=>Math.floor(j/11)===day&&v?.subject===task.subject);
+   if(task.core&&sameDay)continue;
+   result.push({i,day,p,sameDay});
+  }
+  return result;
+ }
+ for(const task of pairTasks){
+  const candidates=pairCandidates(task);
+  candidates.sort((a,b)=>{
+   const countDay=x=>grid[task.cls].filter((v,j)=>Math.floor(j/11)===x.day&&v?.subject===task.subject).length;
+   const score=x=>countDay(x)*100 + (task.core?0:0) + x.p*.01 + Math.random()*.001;
+   return score(a)-score(b);
+  });
+  const chosen=candidates[0];
+  if(!chosen){unplaced.push({...task,periods:2});continue}
+  for(let k=0;k<2;k++){const i=chosen.i+k;grid[task.cls][i]=task;teacherBusy[task.teacher][i]=true;}
+ }
+ // Place remaining single periods only after all one-hour blocks have been protected.
+ singleTasks.sort((a,b)=>(teacherLoad[b.teacher]-teacherLoad[a.teacher])||(Math.random()-.5));
+ function withinHour(cls,slot,subject){
+  const dayStart=Math.floor(slot/11)*11;let run=0;
+  for(let p=0;p<11;p++){
+   if(p>0&&TIMES[p-1][2]!==TIMES[p][1])run=0;
+   const current=p===slot%11?subject:grid[cls][dayStart+p]?.subject;
+   if(current===subject){
+    const [sh,sm]=TIMES[p][1].split(":").map(Number),[eh,em]=TIMES[p][2].split(":").map(Number);
+    run+=(eh*60+em)-(sh*60+sm);if(run>60)return false;
+   }else run=0;
+  }
+  return true;
+ }
+ for(const task of singleTasks){
+  const candidates=slots.filter(i=>!grid[task.cls][i]&&!teacherBusy[task.teacher][i]&&withinHour(task.cls,i,task.subject));
+  candidates.sort((a,b)=>{
+   const score=i=>{const p=i%11,d=Math.floor(i/11),base=d*11;let s=0;
+    if(p>0&&TIMES[p-1][2]===TIMES[p][1]&&grid[task.cls][base+p-1]?.subject===task.subject)s+=20;
+    if(p<10&&TIMES[p][2]===TIMES[p+1][1]&&grid[task.cls][base+p+1]?.subject===task.subject)s+=20;
+    return s+Math.random()*.01;
+   };return score(b)-score(a);
+  });
+  if(!candidates.length){unplaced.push(task);continue}
+  const i=candidates[0];grid[task.cls][i]=task;teacherBusy[task.teacher][i]=true;
  }
  data.schedule=grid;data.unplaced=unplaced;save();
- $("scheduleStatus").innerHTML=`<p class="${unplaced.length?'bad':'good'}"><strong>${placed} lessons placed.</strong> ${unplaced.length} could not be scheduled.</p>`+(unplaced.length?`<p class="small">Check that teachers have enough free periods and allocations do not exceed available class periods. Unplaced lessons are listed below.</p>`:"<p class='small good'>No teacher clashes were created by the generator.</p>")+unplaced.map(a=>{let t=data.teachers.find(x=>x.id===a.teacher),s=data.subjects.find(x=>x.id===a.subject);return `<div>${esc(t?.name)} · ${esc(s?.name)} · Grade ${a.cls}</div>`}).join("");
+ const grouped=pairTasks.length-unplaced.filter(x=>x.periods===2).length;
+ $("scheduleStatus").innerHTML=`<p class="${unplaced.length?'bad':'good'}"><strong>${55*CLASSES.length-data.allocations.reduce((n,a)=>n+a.periods,0)+data.allocations.reduce((n,a)=>n+a.periods,0)-unplaced.reduce((n,a)=>n+(a.periods||1),0)} lessons placed.</strong> ${unplaced.reduce((n,a)=>n+(a.periods||1),0)} could not be scheduled.</p><p class="small">Protected consecutive two-period blocks: ${grouped}. Ten-period Mathematics, English and Afrikaans allocations are scheduled as five one-hour sessions whenever teacher and class availability permits.</p>`+(unplaced.length?`<p class="small">Some lessons could not fit without a teacher clash or breaking a protected block. Review teacher availability and allocations.</p>`:"<p class='small good'>No teacher clashes were created by the generator.</p>")+unplaced.map(a=>{let t=data.teachers.find(x=>x.id===a.teacher),s=data.subjects.find(x=>x.id===a.subject);return `<div>${esc(t?.name)} · ${esc(s?.name)} · Grade ${a.cls} · ${a.periods||1} period(s)</div>`}).join("");
 }
 $("generate").onclick=()=>{if(!data.allocations.length)return alert("Add teachers, subjects and allocations first.");if(!confirm("Generate a new timetable? This replaces the current generated timetable."))return;generate()};
 $("clearSchedule").onclick=()=>{data.schedule=null;data.unplaced=[];save();$("scheduleStatus").textContent="Timetable cleared."};
